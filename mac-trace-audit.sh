@@ -40,6 +40,9 @@ NOLINKS=0
 BRIEF=0
 JSON=0
 SEARCH=""
+# For find: a folder iCloud keeps online only. Listing one makes macOS fetch it
+# from iCloud and wait for the answer, so walks skip these (-prune).
+NOT_DOWNLOADED=( -type d -flags +dataless )
 while [ $# -gt 0 ]; do
   case "$1" in
     -v) VERBOSE=1 ;;
@@ -425,7 +428,7 @@ run_search() {
     -o -path "$HOME/.*/extensions" \
     -o -name .cache -o -name Cache -o -name Caches -o -name 'Code Cache' -o -name GPUCache \
     -o -name CacheStorage -o -name 'Service Worker' \
-    -o -path "$LIB/Developer" \) -prune )
+    -o -path "$LIB/Developer" -o "${NOT_DOWNLOADED[@]}" \) -prune )
   # The same folders, for Spotlight's results.
   local skipped='\.photoslibrary/|/(node_modules|\.git|\.build|DerivedData|site-packages|\.venv|\.cache|Cache|Caches|Code Cache|GPUCache|CacheStorage|Service Worker)/'
   if [ "$DEEP" = 1 ]; then
@@ -510,10 +513,12 @@ else
 fi
 # Downloaded files carry the address they came from on the file itself. Spotlight
 # knows most of them; Downloads, Desktop and Documents are also looked through
-# directly, for files it hasn't indexed.
+# directly, for files it hasn't indexed. Folders iCloud hasn't downloaded are
+# skipped: listing one makes macOS fetch it, and the walk waits until iCloud
+# answers, which can be never.
 WHEREFROM=$( { mdfind -onlyin "$HOME" 'kMDItemWhereFroms == "*"' 2>/dev/null
   for d in "$HOME/Downloads" "$HOME/Desktop" "$HOME/Documents"; do
-    [ -d "$d" ] && find "$d" -xattrname com.apple.metadata:kMDItemWhereFroms 2>/dev/null
+    [ -d "$d" ] && find "$d" "${NOT_DOWNLOADED[@]}" -prune -o -xattrname com.apple.metadata:kMDItemWhereFroms -print 2>/dev/null
   done; } | grep -v '\.photoslibrary/' | sort -u)
 n=$(printf '%s' "$WHEREFROM" | grep -c .)
 row "Files that remember where they came from" "$n files"
@@ -978,13 +983,18 @@ for a in Preview TextEdit; do
   d="$LIB/Containers/com.apple.$a/Data/Library/Autosave Information"
   [ -d "$d" ] && path_stats "$a autosaved documents" "$d"
 done
+found_office=0
 for a in Word Excel PowerPoint; do
   bm="$LIB/Containers/com.microsoft.$a/Data/Library/Preferences/com.microsoft.$a.securebookmarks.plist"
   [ "$a" = PowerPoint ] && [ ! -f "$bm" ] && bm="$LIB/Containers/com.microsoft.Powerpoint/Data/Library/Preferences/com.microsoft.Powerpoint.securebookmarks.plist"
   [ -f "$bm" ] || continue
+  found_office=1
   row "$a: files it can reopen" "$(plutil -convert xml1 -o - "$bm" 2>/dev/null | grep -c '<key>file:') files"
   loc "$bm"
 done
+# Without Office, the note would sit under whichever row came before.
+[ $found_office = 1 ] && about "Office's recent files are cleared in each app: Control-click a file under File > Open Recent and choose to clear the list, or remove files one at a time." \
+  "https://support.microsoft.com/en-gb/office/customize-the-list-of-recently-used-files-in-office-apps-b70b195a-eaba-4750-87d3-d9723820137e"
 # Everyone you've emailed or messaged, kept by macOS to suggest them again,
 # including people who aren't in Contacts. The store is private to macOS, so
 # its rows are counted from whichever table names them.
@@ -1007,8 +1017,8 @@ if [ -d "$REC" ] && ls "$REC" >/dev/null 2>&1; then
 else
   path_stats "Remembered addresses (Mail and Messages)" "$REC"
 fi
-about "Office's recent files are cleared in each app: Control-click a file under File > Open Recent and choose to clear the list, or remove files one at a time." \
-  "https://support.microsoft.com/en-gb/office/customize-the-list-of-recently-used-files-in-office-apps-b70b195a-eaba-4750-87d3-d9723820137e"
+about "Mail and Messages suggest everyone you've written to, even people no longer in your contacts. To stop one being suggested, start a new message in Mail, type the first letters, click the arrow beside the suggestion and choose Remove from Recents." \
+  "https://trailsift.com/guides/mail-remembered-addresses-mac/"
 
 # ===========================================================================
 section "Meeting and chat apps"
@@ -1207,10 +1217,10 @@ if [ "$DEEP" = 1 ]; then
   row "Library and hidden folders (content checked)" "busiest folders below"
   {
     find "$LIB" \
-      \( -path "$LIB/Mobile Documents" -o -path "$LIB/CloudStorage" -o -name '*.photoslibrary' -o -path "$LIB/Mail" \) -prune \
+      \( -path "$LIB/Mobile Documents" -o -path "$LIB/CloudStorage" -o -name '*.photoslibrary' -o -path "$LIB/Mail" -o "${NOT_DOWNLOADED[@]}" \) -prune \
       -o -type f -size +2k -print0 2>/dev/null
     for d in "$HOME"/.[!.]*; do
-      [ -d "$d" ] && [ "$d" != "$HOME/.Trash" ] && find "$d" -type f -size +2k -print0 2>/dev/null
+      [ -d "$d" ] && [ "$d" != "$HOME/.Trash" ] && find "$d" "${NOT_DOWNLOADED[@]}" -prune -o -type f -size +2k -print0 2>/dev/null
     done
   } | xargs -0 file -N -I 2>/dev/null \
     | grep -E ':[[:space:]]+(image|video)/' \
